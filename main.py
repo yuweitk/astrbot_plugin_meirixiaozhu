@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from pathlib import Path
 
 from astrbot.api import logger
@@ -15,17 +14,31 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools, register
 from astrbot.core import AstrBotConfig
 from astrbot.core.message.components import At
+from astrbot.core.star.filter.command import GreedyStr
 
 _PLUGIN_DIR = Path(__file__).resolve().parent
-if str(_PLUGIN_DIR) not in sys.path:
-    sys.path.insert(0, str(_PLUGIN_DIR))
 
-from meirixiaozhu import reply as replies                                       # noqa: E402
-from meirixiaozhu.catalog import Catalog, RARITY_ORDER                          # noqa: E402
-from meirixiaozhu.card import CardRenderer                                      # noqa: E402
-from meirixiaozhu.fonts import FontBook                                         # noqa: E402
-from meirixiaozhu.ledger import Ledger                                          # noqa: E402
-from meirixiaozhu.service import (                                              # noqa: E402
+# 使用包内相对导入（与塔罗牌 / 幻存神签插件一致）：
+# 模块名形如 data.plugins.astrbot_plugin_meirixiaozhu.meirixiaozhu.*，
+# AstrBot 热重载插件时才能按前缀清理 sys.modules，避免旧子模块缓存残留。
+from .meirixiaozhu import reply as replies
+from .meirixiaozhu.buttons import is_own_button, resolve_wake_prefix
+from .meirixiaozhu.catalog import Catalog, RARITY_ORDER
+from .meirixiaozhu.card import CardRenderer
+from .meirixiaozhu.fonts import FontBook
+from .meirixiaozhu.image_hosting import (
+    CosImageHosting,
+    from_plugin_config,
+)
+from .meirixiaozhu.ledger import Ledger
+from .meirixiaozhu.qq_markdown import (
+    build_keyboard_for,
+    delete_qq_media,
+    is_qq_official,
+    send_markdown,
+    upload_image_with_fallback,
+)
+from .meirixiaozhu.service import (
     DrawOutcome,
     DrawService,
     Exhausted,
@@ -33,17 +46,77 @@ from meirixiaozhu.service import (                                              
     help_lines,
     today_str,
 )
-from meirixiaozhu.settings import Settings                                      # noqa: E402
-from meirixiaozhu.webui import WebConsole                                       # noqa: E402
+from .meirixiaozhu.settings import Settings
+from .meirixiaozhu.webui import WebConsole
 
 PLUGIN_NAME = "astrbot_plugin_meirixiaozhu"
 
-# 装饰器上的正则固定为「任意非空消息」，真正的关键词判定在 on_trigger 里按配置做。
-# 这样面板改关键词能立即生效，不必重启插件，也不依赖 AstrBot 内部过滤器可被改写。
-TRIGGER_FILTER = r"[\s\S]+"
+# 标准指令的主名与别名：AstrBot 指令管理可扫描、可重命名、可加别名。
+COMMAND_NAME = "每日小猪"
+COMMAND_ALIASES = {"今日小猪"}
+
+# QQ 官方机器人消息按钮默认值；按钮点击走 callback，由 on_button 处理。
+DEFAULT_BUTTONS = [
+    {
+        "__template_key": "button",
+        "id": "draw",
+        "label": "再抽一次",
+        "action": "callback",
+        "value": "draw",
+        "style": "primary",
+        "row": 0,
+    },
+    {
+        "__template_key": "button",
+        "id": "codex",
+        "label": "图鉴",
+        "action": "callback",
+        "value": "codex",
+        "style": "success",
+        "row": 0,
+    },
+    {
+        "__template_key": "button",
+        "id": "rank",
+        "label": "排行",
+        "action": "callback",
+        "value": "rank",
+        "style": "default",
+        "row": 0,
+    },
+    {
+        "__template_key": "button",
+        "id": "stats",
+        "label": "池子",
+        "action": "callback",
+        "value": "stats",
+        "style": "default",
+        "row": 0,
+    },
+    {
+        "__template_key": "button",
+        "id": "view",
+        "label": "看猪",
+        "action": "input",
+        "value": "每日小猪 @",
+        "style": "default",
+        "row": 1,
+    },
+    {
+        "__template_key": "button",
+        "id": "help",
+        "label": "帮助",
+        "action": "callback",
+        "value": "help",
+        "style": "default",
+        "row": 1,
+    },
+]
+
+BUTTON_CALLBACK_PREFIX = "mrz"
 
 
-@register(PLUGIN_NAME, "wjn1121", "抽取属于自己的每日小猪，卡面按稀有度变化", "2.0.1")
+@register(PLUGIN_NAME, "wjn1121", "抽取属于自己的每日小猪，卡面按稀有度变化", "2.0.5")
 class MeiRiXiaoZhuPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -68,6 +141,10 @@ class MeiRiXiaoZhuPlugin(Star):
         )
         self.ledger = Ledger(self.data_dir / "ledger.sqlite3")
         self.service = DrawService(self.catalog, self.ledger)
+        # 腾讯云 COS 图床兜底（QQ 临时素材满额/失败时使用）
+        self._hosting = CosImageHosting(
+            from_plugin_config(self.config), tag="meirixiaozhu"
+        )
 
         self._sync_task: asyncio.Task | None = None
 
@@ -85,7 +162,7 @@ class MeiRiXiaoZhuPlugin(Star):
         if not self._cfg().auto_sync:
             return
         try:
-            from meirixiaozhu.sync import SyncWorker
+            from .meirixiaozhu.sync import SyncWorker
 
             worker = SyncWorker(self.context, self._cfg(), self.catalog, self.data_dir)
             self._sync_task = asyncio.create_task(worker.run_forever())
@@ -107,9 +184,13 @@ class MeiRiXiaoZhuPlugin(Star):
         return Settings.from_config(self.config)
 
     def apply_config(self) -> None:
-        """面板保存配置后调用：同步稀有度权重并重载猪池。"""
+        """面板保存配置后调用：同步稀有度权重、图床配置并重载猪池。"""
         if self.catalog.set_weights(self._cfg().rarity_weights):
             logger.info(f"[每日小猪] 稀有度权重已更新为 {self.catalog.weights}")
+        # 图床配置（凭证路径 / 签名有效期 / 强制 COS）也支持热更新
+        self._hosting = CosImageHosting(
+            from_plugin_config(self.config), tag="meirixiaozhu"
+        )
 
     def _ensure_weights(self) -> None:
         """每次抽卡前对一次权重，兼容用户在 AstrBot 原生配置页改值的情况。"""
@@ -118,26 +199,61 @@ class MeiRiXiaoZhuPlugin(Star):
             self.catalog.set_weights(weights)
             logger.info(f"[每日小猪] 稀有度权重已变更为 {self.catalog.weights}")
 
-    # ── 指令入口 ────────────────────────────────────────────
-    @filter.regex(TRIGGER_FILTER)
-    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
-    async def on_trigger(self, event: AstrMessageEvent):
-        text = (event.message_str or "").strip()
-        cfg = self._cfg()
+    # ── QQ 官方 Markdown / 按钮辅助 ─────────────────────────
+    def _raw_buttons(self) -> list:
+        raw = self.config.get("buttons")
+        if isinstance(raw, list) and raw:
+            return raw
+        return DEFAULT_BUTTONS
 
-        if not cfg.is_triggered(text):
-            return
+    def _keyboard(self, cfg: Settings, event: AstrMessageEvent) -> dict | None:
+        if not cfg.buttons_enabled:
+            return None
+        return build_keyboard_for(
+            self._raw_buttons(),
+            fallback=DEFAULT_BUTTONS,
+            callback_prefix=BUTTON_CALLBACK_PREFIX,
+            wake_prefix=resolve_wake_prefix(self.context, event),
+        )
+
+    async def _send_text(self, event: AstrMessageEvent, text: str) -> None:
+        """文本回复：QQ 官方走 Markdown + 按钮，其他平台保持纯文本。"""
+        cfg = self._cfg()
+        if is_qq_official(event) and cfg.qq_markdown_enabled:
+            try:
+                content = replies.text_markdown(
+                    text,
+                    mention_id=str(event.get_sender_id() or ""),
+                    in_group=bool(event.get_group_id()),
+                    max_chars=cfg.qq_max_markdown_chars,
+                )
+                await send_markdown(event, content, self._keyboard(cfg, event))
+                return
+            except Exception as exc:
+                logger.warning(f"[每日小猪] QQ Markdown 文本发送失败，回退纯文本：{exc}")
+        await event.send(event.plain_result(text))
+
+    # ── 指令入口 ────────────────────────────────────────────
+    @filter.command(COMMAND_NAME, alias=COMMAND_ALIASES)
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
+    async def on_command(self, event: AstrMessageEvent, args: GreedyStr):
+        """每日小猪：抽卡；可接 帮助 / 图鉴 / 排行 / 池子 / 更新素材。"""
+        cfg = self._cfg()
         if cfg.need_at and not self._is_woken(event):
             return
 
         self._ensure_weights()
+        await self._dispatch(event, str(args or "").strip())
 
+    async def _dispatch(self, event: AstrMessageEvent, text: str):
+        """按指令后面的参数分派子功能，未命中子指令时默认抽卡。"""
+        cfg = self._cfg()
         if cfg.help_keywords and cfg.hits(text, cfg.help_keywords):
             return await self._cmd_help(event)
         if cfg.codex_keywords and cfg.hits(text, cfg.codex_keywords):
-            return await self._cmd_codex(event)
+            return await self._cmd_codex(event, text)
         if cfg.rank_keywords and cfg.hits(text, cfg.rank_keywords):
-            return await self._cmd_rank(event)
+            return await self._cmd_rank(event, text)
         if cfg.sync_keywords and cfg.hits(text, cfg.sync_keywords):
             return await self._cmd_sync(event)
         if cfg.stats_keywords and cfg.hits(text, cfg.stats_keywords):
@@ -154,7 +270,7 @@ class MeiRiXiaoZhuPlugin(Star):
 
     # ── 帮助 ────────────────────────────────────────────────
     async def _cmd_help(self, event: AstrMessageEvent):
-        await event.send(event.plain_result("\n".join(help_lines(self._cfg()))))
+        await self._send_text(event, "\n".join(help_lines(self._cfg())))
 
     # ── 抽卡 ────────────────────────────────────────────────
     async def _cmd_draw(self, event: AstrMessageEvent):
@@ -165,7 +281,7 @@ class MeiRiXiaoZhuPlugin(Star):
 
         target = self._resolve_target(event, cfg)
         if isinstance(target, Refusal):
-            await event.send(event.plain_result(target.text))
+            await self._send_text(event, target.text)
             return
 
         if target and target != sender:
@@ -177,7 +293,7 @@ class MeiRiXiaoZhuPlugin(Star):
                 name = self._target_name(event, target)
                 drawn = self.service.draw(cfg, target, name, group_id, day)
                 if isinstance(drawn, Refusal):
-                    await event.send(event.plain_result(drawn.text))
+                    await self._send_text(event, drawn.text)
                     return
                 if isinstance(drawn, Exhausted):
                     # 账本当天有记录却取不到最后一只，极少见，按查看处理
@@ -188,7 +304,7 @@ class MeiRiXiaoZhuPlugin(Star):
                     used, limit, auto = drawn.used, drawn.limit, True
 
             if pig is None:
-                await event.send(event.plain_result("TA 今天的小猪没能取出来，稍后再试～"))
+                await self._send_text(event, "TA 今天的小猪没能取出来，稍后再试～")
                 return
 
             outcome = DrawOutcome(
@@ -206,7 +322,7 @@ class MeiRiXiaoZhuPlugin(Star):
         if isinstance(result, Exhausted):
             # 次数用完：把今天最后那只重发一次 + 一句说明，保证触发就有卡
             if result.pig is None:
-                await event.send(event.plain_result(result.text))
+                await self._send_text(event, result.text)
                 return
             outcome = DrawOutcome(
                 pig=result.pig,
@@ -218,7 +334,7 @@ class MeiRiXiaoZhuPlugin(Star):
             return
 
         if isinstance(result, Refusal):
-            await event.send(event.plain_result(result.text))
+            await self._send_text(event, result.text)
             return
         await self._deliver(event, cfg, result, mention_id=sender)
 
@@ -266,6 +382,30 @@ class MeiRiXiaoZhuPlugin(Star):
         except Exception as exc:
             logger.error(f"[每日小猪] 卡面渲染失败：{exc}")
 
+        # QQ 官方机器人：Markdown 图文 + 内联按钮；图片走 QQ 临时素材，失败回退 COS。
+        if png and is_qq_official(event) and cfg.qq_markdown_enabled:
+            image_id = ""
+            try:
+                url, image_id = await upload_image_with_fallback(
+                    event, self._hosting, png, ".png", tag="每日小猪"
+                )
+                content = replies.draw_markdown(
+                    outcome,
+                    url,
+                    width=cfg.qq_image_width,
+                    height=cfg.qq_image_height,
+                    mention_id=mention_id,
+                    in_group=in_group,
+                    max_chars=cfg.qq_max_markdown_chars,
+                )
+                await send_markdown(event, content, self._keyboard(cfg, event))
+                return
+            except Exception as exc:
+                logger.warning(f"[每日小猪] QQ Markdown 发送失败，回退消息链：{exc}")
+            finally:
+                if image_id:
+                    asyncio.create_task(delete_qq_media(event, image_id))
+
         chain = (
             replies.draw_chain(outcome, png, mention_id, in_group)
             if png
@@ -286,29 +426,31 @@ class MeiRiXiaoZhuPlugin(Star):
         )
 
     # ── 图鉴 ────────────────────────────────────────────────
-    async def _cmd_codex(self, event: AstrMessageEvent):
+    async def _cmd_codex(self, event: AstrMessageEvent, args_text: str | None = None):
         if not self._cfg().codex_enabled:
-            await event.send(event.plain_result("图鉴功能没开，去后台面板打开吧。"))
+            await self._send_text(event, "图鉴功能没开，去后台面板打开吧。")
             return
 
-        text = (event.message_str or "").upper()
+        raw = event.message_str if args_text is None else args_text
+        text = (raw or "").upper()
         only = next((r for r in RARITY_ORDER if r in text), None)
         lines = self.service.codex_lines(str(event.get_sender_id()), only)
-        await event.send(event.plain_result("\n".join(lines)))
+        await self._send_text(event, "\n".join(lines))
 
     # ── 排行 ────────────────────────────────────────────────
-    async def _cmd_rank(self, event: AstrMessageEvent):
+    async def _cmd_rank(self, event: AstrMessageEvent, args_text: str | None = None):
         cfg = self._cfg()
         if not cfg.rank_enabled:
-            await event.send(event.plain_result("排行榜没开，去后台面板打开吧。"))
+            await self._send_text(event, "排行榜没开，去后台面板打开吧。")
             return
 
-        text = (event.message_str or "").upper()
+        raw = event.message_str if args_text is None else args_text
+        text = (raw or "").upper()
         by = "legend" if ("欧气" in text or "SSR" in text) else "collected"
         lines = self.service.rank_lines(
             str(event.get_group_id() or ""), str(event.get_sender_id()), by, cfg.rank_size
         )
-        await event.send(event.plain_result("\n".join(lines)))
+        await self._send_text(event, "\n".join(lines))
 
     # ── 池子统计 ────────────────────────────────────────────
     async def _cmd_stats(self, event: AstrMessageEvent):
@@ -320,21 +462,58 @@ class MeiRiXiaoZhuPlugin(Star):
             f"总数：{self.catalog.total} 只",
             detail,
         ]
-        await event.send(event.plain_result("\n".join(lines)))
+        await self._send_text(event, "\n".join(lines))
 
     # ── 手动同步 ────────────────────────────────────────────
     async def _cmd_sync(self, event: AstrMessageEvent):
         admins = set(self.context.get_config().get("admins_id", []) or [])
         if str(event.get_sender_id()) not in admins:
-            await event.send(event.plain_result("只有管理员能触发素材更新。"))
+            await self._send_text(event, "只有管理员能触发素材更新。")
             return
         try:
-            from meirixiaozhu.sync import SyncWorker
+            from .meirixiaozhu.sync import SyncWorker
 
             worker = SyncWorker(self.context, self._cfg(), self.catalog, self.data_dir)
             added = await worker.sync_once()
             self.catalog.reload()
-            await event.send(event.plain_result(f"素材更新完成，新增 {added} 只。"))
+            await self._send_text(event, f"素材更新完成，新增 {added} 只。")
         except Exception as exc:
             logger.error(f"[每日小猪] 手动同步失败：{exc}")
-            await event.send(event.plain_result(f"素材更新失败：{exc}"))
+            await self._send_text(event, f"素材更新失败：{exc}")
+
+    # ── 按钮回调 ────────────────────────────────────────────
+    @filter.button_action()
+    async def on_button(self, event: AstrMessageEvent):
+        """内联键盘点击：再抽一次 / 图鉴 / 排行 / 帮助。"""
+        interaction = event.get_button_interaction()
+        if interaction is None:
+            return
+        # 这个 handler 会收到所有按钮点击，只处理自己发出去的按钮。
+        if not is_own_button(interaction.action_id, BUTTON_CALLBACK_PREFIX):
+            return
+        event.stop_event()
+
+        data = interaction.data or {}
+        if isinstance(data, dict):
+            command = str(data.get("c") or "").strip()
+        else:
+            command = str(data).strip()
+        if not command:
+            return
+
+        try:
+            if command == "draw":
+                await self._cmd_draw(event)
+            elif command == "help":
+                await self._cmd_help(event)
+            elif command == "codex":
+                await self._cmd_codex(event)
+            elif command == "rank":
+                await self._cmd_rank(event)
+            elif command == "stats":
+                await self._cmd_stats(event)
+            else:
+                yield event.plain_result(f"未知按钮指令：{command}")
+        except Exception as exc:
+            logger.error(f"[每日小猪] 按钮处理失败：{exc}")
+            yield event.plain_result(f"执行失败：{exc}")

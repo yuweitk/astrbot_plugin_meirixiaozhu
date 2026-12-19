@@ -8,7 +8,7 @@
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16-blue)](https://github.com/AstrBotDevs/AstrBot)
 [![Platform](https://img.shields.io/badge/platform-QQ%20%7C%20Telegram%20%7C%20Discord-green)](#)
-[![Version](https://img.shields.io/badge/version-2.0.1-orange)](metadata.yaml)
+[![Version](https://img.shields.io/badge/version-2.0.5-orange)](metadata.yaml)
 [![Stars](https://img.shields.io/github/stars/wjn1121/astrbot_plugin_meirixiaozhu?label=stars&color=yellow)](https://github.com/wjn1121/astrbot_plugin_meirixiaozhu/stargazers)
 [![Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fcloud.astrbot.app%2Fapi%2Fv1%2Fmarket%2Fplugins.json&query=$%5B%27wjn1121%2Fastrbot_plugin_meirixiaozhu%27%5D.download_count&label=downloads&color=green&suffix=%E6%AC%A1&cacheSeconds=3600)](https://cloud.astrbot.app/market)
 [![License](https://img.shields.io/badge/license-MIT-9cf)](LICENSE)
@@ -21,11 +21,11 @@
 
 1. **安装插件**：在 AstrBot WebUI 的插件市场搜索「每日小猪」一键安装（列表里显示为「每日小猪（抽卡）」），或把整个目录放进 `data/plugins/astrbot_plugin_meirixiaozhu/`
 2. **安装依赖**：WebUI → 插件管理 → 每日小猪（抽卡） → 点「安装依赖」（`Pillow`、`requests`）
-3. **直接用**：群里发一句 `今日小猪` 或 `每日小猪`
+3. **直接用**：群里发送标准指令 `每日小猪`（别名 `今日小猪`，需带 AstrBot 唤醒前缀或用 @机器人，例如 `/每日小猪`、`#每日小猪`）
 
-不需要 `/` 指令、不需要 @机器人、不需要任何 API Key。内置 150 只小猪，装完即可抽。
+指令已注册为 AstrBot 标准 command，可在 WebUI「指令管理」里扫描到、重命名、加别名或设置权限。内置 150 只小猪，装完即可抽。
 
-想改触发词、要求必须 @机器人、调整稀有度概率、改卡片文案，进 WebUI 的「每日小猪」控制台即可，改完即时生效。
+想要求必须 @机器人、调整稀有度概率、改卡片文案，进 WebUI 的「每日小猪」控制台即可，改完即时生效。
 
 QQ、Telegram、Discord、飞书、企业微信、钉钉都能装，只在群聊里响应。
 
@@ -70,9 +70,12 @@ QQ、Telegram、Discord、飞书、企业微信、钉钉都能装，只在群聊
 
 ## 🎯 指令
 
+主指令：`每日小猪`（别名 `今日小猪`），注册为 AstrBot 标准 command，需配合唤醒前缀
+（如 `/每日小猪`、`#每日小猪`，或 @机器人 后发送），可在「指令管理」中重命名和配置别名。
+
 | 你说的 | 效果 |
 |--------|------|
-| `今日小猪` / `每日小猪` | 抽一只当天的专属小猪 |
+| `每日小猪` / `今日小猪` | 抽一只当天的专属小猪 |
 | `每日小猪 图鉴` | 查看个人收集进度 |
 | `每日小猪 图鉴 SSR` | 只看某一稀有度 |
 | `每日小猪 排行` | 本群收集数排行榜 |
@@ -84,19 +87,33 @@ QQ、Telegram、Discord、飞书、企业微信、钉钉都能装，只在群聊
 
 几条说明：
 
-- 默认只认包含「今日小猪」或「每日小猪」的消息，单独说「小猪」「猪」不会误触发
+- 主指令走 AstrBot 标准 `command` 过滤器；指令后的参数（图鉴/排行/帮助/池子/更新素材）由插件按关键词分派，未命中子指令时默认抽卡
 - 默认只在**群聊**里生效，私聊不响应
 - QQ（aiocqhttp）、Telegram、Discord、飞书、企业微信、钉钉、QQ 官方机器人都能跑；发卡走平台无关的消息链，QQ 之外的平台若不适配艾特段，`@某人` 会退化成看自己，其余玩法不受影响
-- 上表的关键词全部可在控制台「配置」里改，改完立即生效，不需要重启
-- 触发词留空 = 任意消息都算（配合艾特开关可做成「只有 @我 才抽」）
+- 子指令参数关键词可在控制台「配置」里改，改完立即生效，不需要重启
 - `@某人` 一次只能艾特一个人，管理员的小猪看不了
 - 被艾特的人今天还没抽的话，会替他抽一只，消耗的是**对方的**次数，不是你自己的
 
 ---
 
+## 🤖 QQ 官方机器人：Markdown 图文 + 内联按钮
+
+在 QQ 官方机器人平台上，插件会按塔罗牌插件的方式发送卡面：
+
+- 卡面 PNG 优先上传到 QQ 临时素材库（`/v2/media-images`），用 `qqbot-media://` 链接写进 Markdown；
+- 临时素材满额（40035007）或上传失败时，自动回退到腾讯云 COS 签名链接；
+- 消息底部附带内联按钮：**再抽一次 / 图鉴 / 排行 / 池子 / 看猪 / 帮助**；除「看猪」为填入 `每日小猪 @` 等用户补 @ 对象外，其余点击由插件内回调处理；按钮里的 command/input 值只发纯文字，不带 `/`、`#`、`*` 等唤醒前缀（旧配置里写死的前缀也会自动去掉）；
+- 发完后自动删除本次临时素材，避免占满 100 张上限。
+
+COS 凭证复用 `/root/AstrBot/data/image_hosting.env`（KEY=VALUE 格式，含
+`TENCENT_COS_SECRET_ID / SECRET_KEY / BUCKET / REGION`，可选 `TENCENT_COS_PREFIX`）。
+关闭 `qq_markdown_enabled` 可回退到原来的普通消息链发送。
+
+---
+
 ## ⚙️ 配置项
 
-30 项，全部支持热更新：控制台「配置」页改，或 WebUI 原生配置页改。
+40 项，标量配置均支持热更新：控制台「配置」页改，或 WebUI 原生配置页改。
 
 **交互与关键词**
 
@@ -105,7 +122,7 @@ QQ、Telegram、Discord、飞书、企业微信、钉钉都能装，只在群聊
 | `daily_draw_count` | 整数 | 1 | 每人每日抽取次数 |
 | `at_view_pig` | 开关 | 开 | 允许艾特他人查看；对方当天没抽会自动帮抽，次数记在对方头上 |
 | `need_at` | 开关 | 关 | 必须 @机器人 才响应 |
-| `trigger_keywords` | 文本 | `今日小猪,每日小猪` | 抽卡触发词，留空=任意消息 |
+| `trigger_keywords` | 文本 | `每日小猪,今日小猪` | 帮助文案显示的指令名；实际指令名/别名请在 AstrBot 指令管理里改 |
 | `help_keywords` | 文本 | `帮助,菜单,help` | 帮助触发词，留空=关闭 |
 | `codex_keywords` | 文本 | `图鉴` | 图鉴触发词 |
 | `rank_keywords` | 文本 | `排行,排名` | 排行榜触发词 |
@@ -131,6 +148,21 @@ QQ、Telegram、Discord、飞书、企业微信、钉钉都能装，只在群聊
 | `rank_enabled` | 开关 | 开 | 启用本群排行榜 |
 | `rank_size` | 整数 | 10 | 排行榜显示人数 |
 | `card_frame` | 下拉 | `rarity` | 卡框风格：`rarity` / `simple` / `none` |
+
+**QQ 官方 Markdown 与按钮**
+
+| 配置项 | 类型 | 默认 | 说明 |
+|--------|------|:----:|------|
+| `qq_markdown_enabled` | 开关 | 开 | QQ 官方机器人用 Markdown 图文 + 按钮发送 |
+| `qq_image_width` | 整数 | 300 | Markdown 卡面显示宽度（px） |
+| `qq_image_height` | 整数 | 375 | Markdown 卡面显示高度（px） |
+| `qq_max_markdown_chars` | 整数 | 4500 | Markdown 正文长度上限 |
+| `buttons_enabled` | 开关 | 开 | 启用消息内联按钮 |
+| `buttons` | 按钮列表 | 见上 | 可增删改；callback 支持 `draw/codex/rank/help/stats` |
+| `image_hosting_enabled` | 开关 | 开 | QQ 素材失败时启用 COS 图床兜底 |
+| `image_hosting_env_path` | 文本 | `/root/AstrBot/data/image_hosting.env` | COS 凭证文件路径 |
+| `image_hosting_signed_ttl` | 整数 | 259200 | COS 签名链接有效期（秒） |
+| `image_hosting_force_cos` | 开关 | 关 | 强制走 COS（测试用） |
 
 **素材扩充**
 
@@ -278,15 +310,15 @@ astrbot_plugin_meirixiaozhu/
 
 ## 🆕 更新日志
 
-版本变更统一记在 [CHANGELOG.md](CHANGELOG.md)。当前版本 2.0.1，主要改动：艾特别人看小猪时对方没抽会自动帮抽。
+版本变更统一记在 [CHANGELOG.md](CHANGELOG.md)。当前版本 2.0.5，主要改动：QQ 官方 Markdown 图文 + 内联按钮 + COS 图床兜底；主指令改为 AstrBot 标准 command，可在指令管理里扫描/重命名/配置别名。
 
 ---
 
 ## 🙋 FAQ
 
-**Q: 为什么不用 `/每日小猪` 指令？**
+**Q: 指令怎么触发？为什么有时候说「每日小猪」没反应？**
 
-A: 群聊是自然语言场景，直接说「每日小猪」比 `/每日小猪` 更符合聊天直觉。真想要斜杠指令，把触发词改成 `/每日小猪` 就行。
+A: 插件使用的是 AstrBot 标准指令，需要带上机器人配置的唤醒前缀（如 `/`、`#`），或者先 @机器人 再发 `每日小猪`。这样指令才能被 AstrBot 指令管理扫描、重命名和配置权限。指令名和别名可在 WebUI「指令管理」里修改。
 
 **Q: 每人每天能抽几次？次数用完了会怎样？**
 
@@ -310,7 +342,7 @@ A: 说明该字符不在子集字体里且回退失败。请在 issue 里贴出�
 
 **Q: 能和 rollpig（今日小猪）一起用吗？**
 
-A: 能，但两个都响应「今日小猪」时会各回一张卡。现在不用改代码了：把本插件的 `trigger_keywords` 改成别的词（或反过来改它），或者只启用其中一个。
+A: 本插件使用独立的标准指令 `每日小猪`，如有指令名冲突可在 AstrBot 指令管理里重命名或调整别名，或只启用其中一个。
 
 **Q: 升级到 2.0.1 之后，`每日小猪 @某人` 没反应？**
 

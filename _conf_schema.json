@@ -1,4 +1,4 @@
-{
+﻿{
   "daily_draw_count": {
     "description": "每人每日可抽取次数",
     "hint": "每个用户每天最多可抽取的小猪数量，默认为 1 次；达到次数后当天不再抽取，0 点自动重置",
@@ -18,10 +18,10 @@
     "default": false
   },
   "trigger_keywords": {
-    "description": "抽卡触发词",
-    "hint": "多个词用逗号分隔，默认「今日小猪,每日小猪」；消息里包含任意一个就算触发，改完立即生效。留空表示任意消息都触发（配合上面的艾特开关可做成纯艾特触发）",
+    "description": "帮助文案显示的指令名",
+    "hint": "插件已改为 AstrBot 标准指令（默认名「每日小猪」，别名「今日小猪」），实际指令名与别名请在 AstrBot 指令管理里修改；这里只影响帮助文案里的显示，改完立即生效。",
     "type": "string",
-    "default": "今日小猪,每日小猪"
+    "default": "每日小猪,今日小猪"
   },
   "help_keywords": {
     "description": "帮助触发词",
@@ -181,6 +181,178 @@
   "debug_log": {
     "description": "输出调试日志",
     "hint": "开启后在日志中打印抽卡、稀有度判定、同步与文案生成的详细过程，排查问题时使用，平时建议关闭",
+    "type": "bool",
+    "default": false
+  },
+  "qq_markdown_enabled": {
+    "description": "QQ 官方机器人 Markdown 图文发送",
+    "hint": "开启后 QQ 官方机器人会把卡面以 Markdown 图文 + 内联按钮发送；图片优先上传 QQ 临时素材，满额或失败时自动走 COS 兜底。关闭则回退普通消息链。",
+    "type": "bool",
+    "default": true
+  },
+  "qq_image_width": {
+    "description": "Markdown 卡面显示宽度",
+    "hint": "单位像素，默认 300。卡面原图 960×1200，按 300×375 显示比例不变。",
+    "type": "int",
+    "default": 300
+  },
+  "qq_image_height": {
+    "description": "Markdown 卡面显示高度",
+    "hint": "单位像素，默认 375。",
+    "type": "int",
+    "default": 375
+  },
+  "qq_max_markdown_chars": {
+    "description": "Markdown 正文长度上限",
+    "hint": "QQ markdown 正文上限约 5KB。超长时只截断解析文字，图片和标题始终完整。建议 4000-4600。",
+    "type": "int",
+    "default": 4500
+  },
+  "buttons_enabled": {
+    "description": "启用消息内联按钮",
+    "hint": "QQ 官方机器人在抽卡结果和文本回复底部附带内联键盘，点击即可继续操作。",
+    "type": "bool",
+    "default": true
+  },
+  "buttons": {
+    "description": "消息按钮",
+    "hint": "可自由增删改按钮。相同行号的按钮排在同一行，最多 5 行、每行 5 个。callback 动作支持 draw=再抽一次、codex=图鉴、rank=排行、help=帮助、stats=池子统计；看猪用 input 动作填「每日小猪 @」后补 @群友发送。command/input 只填纯指令文字，不需要写 /、#、* 等前缀（旧配置开头的这些前缀会自动去掉）。",
+    "type": "template_list",
+    "default": [
+      {
+        "__template_key": "button",
+        "id": "draw",
+        "label": "再抽一次",
+        "action": "callback",
+        "value": "draw",
+        "style": "primary",
+        "row": 0
+      },
+      {
+        "__template_key": "button",
+        "id": "codex",
+        "label": "图鉴",
+        "action": "callback",
+        "value": "codex",
+        "style": "success",
+        "row": 0
+      },
+      {
+        "__template_key": "button",
+        "id": "rank",
+        "label": "排行",
+        "action": "callback",
+        "value": "rank",
+        "style": "default",
+        "row": 0
+      },
+      {
+        "__template_key": "button",
+        "id": "stats",
+        "label": "池子",
+        "action": "callback",
+        "value": "stats",
+        "style": "default",
+        "row": 0
+      },
+      {
+        "__template_key": "button",
+        "id": "view",
+        "label": "看猪",
+        "action": "input",
+        "value": "每日小猪 @",
+        "style": "default",
+        "row": 1
+      },
+      {
+        "__template_key": "button",
+        "id": "help",
+        "label": "帮助",
+        "action": "callback",
+        "value": "help",
+        "style": "default",
+        "row": 1
+      }
+    ],
+    "templates": {
+      "button": {
+        "name": "按钮",
+        "display_item": "label",
+        "hide_hint_in_list": true,
+        "items": {
+          "id": {
+            "description": "按钮标识",
+            "type": "string",
+            "default": "btn",
+            "hint": "同一份配置里不要重复，仅用于区分按钮。"
+          },
+          "label": {
+            "description": "按钮文字",
+            "type": "string",
+            "default": "按钮",
+            "hint": "显示在按钮上的文字，建议 4-6 个字，最多 20 字。"
+          },
+          "action": {
+            "description": "动作类型",
+            "type": "string",
+            "default": "command",
+            "options": [
+              "command",
+              "input",
+              "link",
+              "callback"
+            ],
+            "hint": "command=点击直接发送指令；input=只填入输入框等用户确认；link=打开网页（仅 https）；callback=由插件处理。"
+          },
+          "value": {
+            "description": "动作内容",
+            "type": "string",
+            "default": "draw",
+            "hint": "command/input 填纯指令文字（如 每日小猪），不要加 /、#、* 等唤醒前缀，发送时会自动去掉旧配置里写死的前缀；link 填 https 网址；callback 填 draw / codex / rank / help / stats。"
+          },
+          "style": {
+            "description": "按钮样式",
+            "type": "string",
+            "default": "primary",
+            "options": [
+              "default",
+              "primary",
+              "success",
+              "danger"
+            ],
+            "hint": "QQ 实际只有 4 档渲染：primary=蓝底白字，success=蓝色描边，default=灰色描边，danger=白底红字（QQ 没有绿色档）。"
+          },
+          "row": {
+            "description": "所在行号",
+            "type": "int",
+            "default": 0,
+            "hint": "从 0 开始。相同行号的按钮排在同一行，最多 5 行。"
+          }
+        }
+      }
+    }
+  },
+  "image_hosting_enabled": {
+    "description": "启用 COS 图床兜底",
+    "hint": "QQ 临时素材满额（40035007）或上传失败时，自动改用腾讯云 COS 的签名链接。关闭则只用 QQ 素材。",
+    "type": "bool",
+    "default": true
+  },
+  "image_hosting_env_path": {
+    "description": "COS 凭证文件路径",
+    "hint": "KEY=VALUE 格式，需含 TENCENT_COS_SECRET_ID / SECRET_KEY / BUCKET / REGION。可写绝对路径，也可只写文件名（相对 data 目录）。",
+    "type": "string",
+    "default": "/root/AstrBot/data/image_hosting.env"
+  },
+  "image_hosting_signed_ttl": {
+    "description": "签名链接有效期（秒）",
+    "hint": "默认 259200 = 3 天。",
+    "type": "int",
+    "default": 259200
+  },
+  "image_hosting_force_cos": {
+    "description": "强制走 COS（测试用）",
+    "hint": "跳过 QQ 素材直接走 COS，验证完记得关掉。",
     "type": "bool",
     "default": false
   }

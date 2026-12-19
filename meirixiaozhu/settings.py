@@ -20,6 +20,9 @@ _INT_RULES = {
     "rarity_weight_n": (DEFAULT_WEIGHTS[0], 0, 100),
     "rarity_weight_r": (DEFAULT_WEIGHTS[1], 0, 100),
     "rarity_weight_sr": (DEFAULT_WEIGHTS[2], 0, 100),
+    "qq_image_width": (300, 50, 800),
+    "qq_image_height": (375, 50, 1000),
+    "qq_max_markdown_chars": (4500, 500, 5000),
 }
 
 _FRAME_CHOICES = ("rarity", "simple", "none")
@@ -27,7 +30,8 @@ FRAME_LABEL = {"rarity": "按稀有度", "simple": "简洁", "none": "无边框"
 
 # 六组监听关键词的默认值，与帮助文案、README 说明保持一致
 DEFAULT_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "trigger_keywords": ("今日小猪", "每日小猪"),
+    # 主指令由 @filter.command 注册；这里只用于帮助文案展示（默认名 + 别名）
+    "trigger_keywords": ("每日小猪", "今日小猪"),
     "help_keywords": ("帮助", "菜单", "help"),
     "codex_keywords": ("图鉴",),
     "rank_keywords": ("排行", "排名"),
@@ -93,6 +97,13 @@ class Settings:
 
     card_frame: str = "rarity"
 
+    # QQ 官方机器人 Markdown 图文 + 内联按钮
+    qq_markdown_enabled: bool = True
+    qq_image_width: int = 300
+    qq_image_height: int = 375
+    qq_max_markdown_chars: int = 4500
+    buttons_enabled: bool = True
+
     auto_sync: bool = True
     sync_batch_size: int = 5
     sync_interval_hours: int = 24
@@ -107,7 +118,7 @@ class Settings:
 
     debug_log: bool = False
 
-    # ── 关键词匹配 ──────────────────────────────────────────
+    # ── 子指令参数匹配 ──────────────────────────────────────
     @property
     def all_keywords(self) -> tuple[str, ...]:
         return (
@@ -118,18 +129,6 @@ class Settings:
             + self.stats_keywords
             + self.sync_keywords
         )
-
-    def is_triggered(self, text: str) -> bool:
-        """消息是否该由本插件接手。
-
-        触发词清空时退化为「任意非空消息都算」，方便只用艾特唤醒的场景。
-        """
-        if not text:
-            return False
-        if not self.trigger_keywords:
-            return True
-        low = text.lower()
-        return any(word.lower() in low for word in self.trigger_keywords)
 
     @staticmethod
     def hits(text: str, words: tuple[str, ...]) -> bool:
@@ -199,6 +198,11 @@ class Settings:
             rank_enabled=_bool("rank_enabled", True),
             rank_size=_int("rank_size"),
             card_frame=frame,
+            qq_markdown_enabled=_bool("qq_markdown_enabled", True),
+            qq_image_width=_int("qq_image_width"),
+            qq_image_height=_int("qq_image_height"),
+            qq_max_markdown_chars=_int("qq_max_markdown_chars"),
+            buttons_enabled=_bool("buttons_enabled", True),
             auto_sync=_bool("auto_sync", True),
             sync_batch_size=_int("sync_batch_size"),
             sync_interval_hours=_int("sync_interval_hours"),
